@@ -401,11 +401,17 @@ private fun PublishScreen(modifier: Modifier) {
     ) { result ->
         val callback = fileCallback
         fileCallback = null
-        callback?.onReceiveValue(
-            if (result.resultCode == android.app.Activity.RESULT_OK) {
-                WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        if (callback != null) {
+            val selected = if (result.resultCode == android.app.Activity.RESULT_OK) {
+                val data = result.data
+                val fromClip = data?.clipData?.let { clip ->
+                    (0 until clip.itemCount).mapNotNull { index -> clip.getItemAt(index).uri }
+                }.orEmpty()
+                val fromData = data?.data?.let { listOf(it) }.orEmpty()
+                (fromClip + fromData).distinct().take(10).toTypedArray()
             } else null
-        )
+            callback.onReceiveValue(selected?.takeIf { it.isNotEmpty() })
+        }
     }
 
     BackHandler(enabled = webView?.canGoBack() == true) {
@@ -454,12 +460,14 @@ private fun PublishScreen(modifier: Modifier) {
                             fileCallback?.onReceiveValue(null)
                             fileCallback = callback
                             return try {
-                                val intent = params?.createIntent()
-                                    ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                                        type = "image/*"
-                                        addCategory(Intent.CATEGORY_OPENABLE)
-                                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                                    }
+                                // Use the Android document picker explicitly: some vendor gallery
+                                // apps return several images only through ClipData, not parseResult().
+                                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                    type = "image/*"
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
                                 filePicker.launch(intent)
                                 true
                             } catch (_: ActivityNotFoundException) {

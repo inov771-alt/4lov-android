@@ -282,10 +282,25 @@ private fun CategoryTile(category: Category, onClick: () -> Unit) {
 
 @Composable
 private fun ListingCard(item: Listing, onOpen: (Listing) -> Unit) {
+    var selectedPhoto by remember(item.id) { mutableIntStateOf(0) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(SurfaceWhite)
         .clickable { onOpen(item) }.padding(12.dp)) {
         if (item.photos.isNotEmpty()) {
-            AsyncImage(item.photos.first(), item.title, Modifier.fillMaxWidth().height(185.dp).clip(RoundedCornerShape(13.dp)), contentScale = ContentScale.Crop)
+            val photoIndex = selectedPhoto.coerceIn(0, item.photos.lastIndex)
+            AsyncImage(item.photos[photoIndex], item.title, Modifier.fillMaxWidth().height(185.dp).clip(RoundedCornerShape(13.dp)), contentScale = ContentScale.Crop)
+            if (item.photos.size > 1) {
+                Spacer(Modifier.height(7.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    item.photos.take(10).forEachIndexed { index, photo ->
+                        AsyncImage(photo, "Фото ${index + 1}", Modifier.size(width = 54.dp, height = 42.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { selectedPhoto = index }
+                            .then(if (index == photoIndex) Modifier.background(GreenPale) else Modifier),
+                            contentScale = ContentScale.Crop)
+                    }
+                }
+                Text("Фото ${photoIndex + 1} из ${item.photos.size}", color = TextSecondary, fontSize = 10.sp)
+            }
             Spacer(Modifier.height(9.dp))
         } else {
             Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(13.dp)).background(Background), contentAlignment = Alignment.Center) {
@@ -306,10 +321,23 @@ private fun ListingDetail(
     modifier: Modifier, item: Listing, loading: Boolean, error: String?,
     onRetry: () -> Unit, onContact: (String, String) -> Unit, onOpenSite: () -> Unit
 ) {
+    var selectedPhoto by remember(item.id) { mutableIntStateOf(0) }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (item.photos.isNotEmpty()) {
-            items(item.photos) { photo ->
-                AsyncImage(photo, item.title, Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Crop)
+            item {
+                val photoIndex = selectedPhoto.coerceIn(0, item.photos.lastIndex)
+                AsyncImage(item.photos[photoIndex], item.title, Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Crop)
+                if (item.photos.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item.photos.take(10).forEachIndexed { index, photo ->
+                            AsyncImage(photo, "Фото ${index + 1}", Modifier.size(68.dp, 56.dp)
+                                .clip(RoundedCornerShape(9.dp)).clickable { selectedPhoto = index },
+                                contentScale = ContentScale.Crop)
+                        }
+                    }
+                    Text("Выбрано фото ${photoIndex + 1} из ${item.photos.size}", color = TextSecondary, fontSize = 11.sp)
+                }
             }
         }
         item {

@@ -14,143 +14,94 @@ data class ListingsPage(val items: List<Listing>, val totalCount: Int)
 class ListingsRepository {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     suspend fun loadListings(): Result<ListingsPage> = withContext(Dispatchers.IO) {
         runCatching {
-            val batchSize = 50
+            val result = mutableListOf<Listing>()
             var offset = 0
-            var expectedTotal: Int? = null
-            val allListings = mutableListOf<Listing>()
-
-            while (true) {
-                val url = ApiConfig.BASE_URL + "api/listings.php?limit=$batchSize&offset=$offset"
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/json")
-                    .get()
-                    .build()
-
-                val batchResult = client.newCall(request).execute().use { response ->
-                    check(response.isSuccessful) { "Сервер ответил: HTTP ${response.code}" }
-                    val body = response.body?.string().orEmpty()
-                    require(body.isNotBlank()) { "Сервер вернул пустой ответ" }
-
-                    val root = JSONObject(body)
-                    if (!root.optBoolean("success", true)) {
-                        error(
-                            root.optString("message").ifBlank {
-                                root.optString("error").ifBlank { "Не удалось получить объявления" }
-                            }
-                        )
-                    }
-                    if (root.has("error") && !root.isNull("error")) {
-                        error(root.optString("error"))
-                    }
-
-                    val payload = root.opt("data")
-                    val dataObject = payload as? JSONObject
-                    val array = when (payload) {
-                        is JSONArray -> payload
-                        is JSONObject -> payload.optJSONArray("items")
-                            ?: payload.optJSONArray("listings")
-                            ?: payload.optJSONArray("results")
-                            ?: JSONArray().put(payload)
-                        else -> root.optJSONArray("listings")
-                            ?: root.optJSONArray("items")
-                            ?: root.optJSONArray("results")
-                            ?: JSONArray()
-                    }
-
-                    val items = buildList {
-                        for (i in 0 until array.length()) {
-                            val item = array.optJSONObject(i) ?: continue
-                            val photos = mutableListOf<String>()
-                            val photoArray = item.optJSONArray("photos") ?: item.optJSONArray("images")
-
-                            if (photoArray != null) {
-                                for (p in 0 until photoArray.length()) {
-                                    val photo = photoArray.opt(p)
-                                    val path = when (photo) {
-                                        is JSONObject -> photo.optString("file_path")
-                                            .ifBlank { photo.optString("url") }
-                                        is String -> photo
-                                        else -> ""
-                                    }
-                                    if (path.isNotBlank()) photos += absoluteUrl(path)
-                                }
-                            }
-
-                            add(
-                                Listing(
-                                    id = item.optString("id", i.toString()),
-                                    title = item.optString("title").ifBlank { "Объявление" },
-                                    description = item.optString("description"),
-                                    city = item.optString("city"),
-                                    country = when (
-                                        item.optString("country")
-                                            .ifBlank { item.optString("country_code") }
-                                            .uppercase()
-                                    ) {
-                                        "RU" -> "Россия"
-                                        "BY" -> "Беларусь"
-                                        else -> item.optString("country")
-                                    },
-                                    categoryName = item.optString("category_name"),
-                                    subcategoryName = item.optString("subcategory_name"),
-                                    publishedAt = item.optString("published_at"),
-                                    photos = photos
-                                )
-                            )
-                        }
-                    }
-
-                    val pagination = root.optJSONObject("pagination")
-                        ?: root.optJSONObject("meta")
-                        ?: dataObject?.optJSONObject("pagination")
-                        ?: dataObject?.optJSONObject("meta")
-
-                    val total = root.optInt(
-                        "total_count",
-                        root.optInt(
-                            "totalCount",
-                            root.optInt("total", pagination?.optInt("total", -1) ?: -1)
-                        )
-                    ).takeIf { it >= 0 }
-                        ?: dataObject?.optInt("total_count", -1)?.takeIf { it >= 0 }
-                        ?: dataObject?.optInt("total", -1)?.takeIf { it >= 0 }
-
-                    val hasMore = root.optBoolean("has_more", items.size == batchSize)
-
-                    Batch(items, total, hasMore)
+            var total = Int.MAX_VALUE
+            do {
+                val url = ApiConfig.BASE_URL + "api/listings.php?limit=50&offset=$offset"
+                val batch = requestJson(url)
+                check(batch.optBoolean("success", false)) {
+                    batch.optString("error").ifBlank { "Не удалось получить объявления" }
                 }
-
-                if (expectedTotal == null && batchResult.totalCount != null) {
-                    expectedTotal = batchResult.totalCount
+                val rows = batch.optJSONArray("data") ?: JSONArray()
+                for (i in 0 until rows.length()) {
+                    rows.optJSONObject(i)?.let { result += parseListing(it, false) }
                 }
-
-                allListings.addAll(batchResult.items)
-                offset += batchResult.items.size
-
-                if (
-                    batchResult.items.isEmpty() ||
-                    !batchResult.hasMore ||
-                    (expectedTotal != null && allListings.size >= expectedTotal!!)
-                ) {
-                    break
-                }
-            }
-
-            ListingsPage(allListings, expectedTotal ?: allListings.size)
+                total = batch.optInt("total_count", result.size)
+                val hasMore = batch.optBoolean("has_more", false)
+                offset += rows.length()
+                if (!hasMore || rows.length() == 0) break
+            } while (offset < total && offset < 5000)
+            ListingsPage(result, total)
         }
     }
 
-    private data class Batch(
-        val items: List<Listing>,
-        val totalCount: Int?,
-        val hasMore: Boolean
-    )
+    suspend fun loadListing(id: String): Result<Listing> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(id.toLongOrNull() != null) { "Некорректный номер объявления" }
+            val root = requestJson(ApiConfig.BASE_URL + "api/listings.php?id=$id")
+            check(root.optBoolean("success", false)) {
+                when (root.optInt("code", 0)) {
+                    404 -> "Объявление не найдено"
+                    else -> root.optString("error").ifBlank { "Не удалось открыть объявление" }
+                }
+            }
+            val item = root.optJSONObject("data") ?: error("Пустой ответ сервера")
+            parseListing(item, true)
+        }
+    }
+
+    private fun requestJson(url: String): JSONObject {
+        val request = Request.Builder().url(url).header("Accept", "application/json").get().build()
+        return client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            check(response.isSuccessful) { "Сервер ответил: HTTP ${response.code}" }
+            require(body.isNotBlank()) { "Сервер вернул пустой ответ" }
+            JSONObject(body)
+        }
+    }
+
+    private fun parseListing(item: JSONObject, detailed: Boolean): Listing {
+        val photos = mutableListOf<String>()
+        val photoArray = item.optJSONArray("photos") ?: item.optJSONArray("images")
+        if (photoArray != null) {
+            for (p in 0 until photoArray.length()) {
+                val value = photoArray.opt(p)
+                val path = when (value) {
+                    is JSONObject -> value.optString("file_path").ifBlank { value.optString("url") }
+                    is String -> value
+                    else -> ""
+                }
+                if (path.isNotBlank()) photos += absoluteUrl(path)
+            }
+        }
+        val countryCode = item.optString("country_code").ifBlank { item.optString("country") }
+        val country = when (countryCode.uppercase()) {
+            "RU" -> "Россия"
+            "BY" -> "Беларусь"
+            else -> countryCode
+        }
+        return Listing(
+            id = item.optString("id"),
+            title = item.optString("title").ifBlank { "Объявление" },
+            description = item.optString("description"),
+            city = item.optString("city"),
+            country = country,
+            categoryName = item.optString("category_name"),
+            subcategoryName = item.optString("subcategory_name"),
+            categorySlug = item.optString("category_slug"),
+            publishedAt = item.optString("published_at").ifBlank { item.optString("created_at") },
+            photos = photos,
+            contactName = if (detailed) item.optString("contact_name") else "",
+            contactMethod = if (detailed) item.optString("contact_method") else "",
+            contactValue = if (detailed) item.optString("contact_value") else ""
+        )
+    }
 
     private fun absoluteUrl(path: String): String =
         if (path.startsWith("http://") || path.startsWith("https://")) path

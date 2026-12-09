@@ -25,10 +25,12 @@ class ListingsRepository {
             do {
                 val url = ApiConfig.BASE_URL + "api/listings.php?limit=50&offset=$offset"
                 val batch = requestJson(url)
-                check(batch.optBoolean("success", false)) {
-                    batch.optString("error").ifBlank { "Не удалось получить объявления" }
+                if (batch.has("success") && !batch.optBoolean("success")) {
+                    error(batch.optString("error").ifBlank { "Не удалось получить объявления" })
                 }
-                val rows = batch.optJSONArray("data") ?: JSONArray()
+                val rows = batch.optJSONArray("data")
+                    ?: batch.optJSONArray("items")
+                    ?: error(batch.optString("error").ifBlank { "Сервер вернул неизвестный формат списка" })
                 for (i in 0 until rows.length()) {
                     rows.optJSONObject(i)?.let { result += parseListing(it, false) }
                 }
@@ -45,13 +47,17 @@ class ListingsRepository {
         runCatching {
             require(id.toLongOrNull() != null) { "Некорректный номер объявления" }
             val root = requestJson(ApiConfig.BASE_URL + "api/listings.php?id=$id")
-            check(root.optBoolean("success", false)) {
-                when (root.optInt("code", 0)) {
-                    404 -> "Объявление не найдено"
-                    else -> root.optString("error").ifBlank { "Не удалось открыть объявление" }
-                }
+            if (root.has("success") && !root.optBoolean("success")) {
+                error(
+                    when (root.optInt("code", 0)) {
+                        404 -> "Объявление не найдено"
+                        else -> root.optString("error").ifBlank { "Не удалось открыть объявление" }
+                    }
+                )
             }
-            val item = root.optJSONObject("data") ?: error("Пустой ответ сервера")
+            val item = root.optJSONObject("data")
+                ?: root.optJSONObject("listing")
+                ?: if (root.has("id")) root else error("Сервер не вернул карточку объявления")
             parseListing(item, true)
         }
     }

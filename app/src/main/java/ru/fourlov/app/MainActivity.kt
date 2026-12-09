@@ -3,9 +3,21 @@ package ru.fourlov.app
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.net.http.SslError
+import android.webkit.SslErrorHandler
+import android.content.ActivityNotFoundException
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -25,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -155,7 +168,7 @@ private fun FourLovApp() {
                 selectedCategory, { selectedCategory = it; selectedSubcategory = null }, selectedSubcategory, { selectedSubcategory = it }, loading, error, onOpen = { openListing(it) },
                 onRefresh = { refresh() }
             )
-            Tab.PUBLISH -> PublishLanding(Modifier.padding(padding), onCreate = { openWeb("create.php") })
+            Tab.PUBLISH -> PublishScreen(Modifier.padding(padding))
         }
     }
 }
@@ -376,21 +389,127 @@ private fun ListingDetail(
 }
 
 @Composable
-private fun PublishLanding(modifier: Modifier, onCreate: () -> Unit) {
-    Column(modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Есть чем поделиться?", color = TextPrimary, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Разместите объявление бесплатно. Выберите раздел, добавьте фотографии и оставьте удобный способ связи.", color = TextSecondary, fontSize = 14.sp, lineHeight = 21.sp)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(SurfaceWhite).padding(18.dp)) {
-            Text("Что можно разместить", color = TextPrimary, fontWeight = FontWeight.Bold)
-            Text("• Вещи и предметы\\n• Просьбы о помощи\\n• Предложения помощи\\n• Объявления о животных\\n• Совместные дела и встречи", color = TextSecondary, lineHeight = 23.sp)
+private fun PublishScreen(modifier: Modifier) {
+    val context = LocalContext.current
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    var pageLoading by remember { mutableStateOf(true) }
+    var pageError by remember { mutableStateOf<String?>(null) }
+    var fileCallback by remember { mutableStateOf<android.webkit.ValueCallback<Array<Uri>>?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = fileCallback
+        fileCallback = null
+        callback?.onReceiveValue(
+            if (result.resultCode == android.app.Activity.RESULT_OK) {
+                WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            } else null
+        )
+    }
+
+    BackHandler(enabled = webView?.canGoBack() == true) {
+        webView?.goBack()
+    }
+
+    Column(modifier.fillMaxSize()) {
+        if (pageLoading) LinearProgressIndicator(
+            Modifier.fillMaxWidth(),
+            color = Green,
+            trackColor = Background
+        )
+        pageError?.let { message ->
+            Column(Modifier.fillMaxWidth().background(SurfaceWhite).padding(12.dp)) {
+                Text("Не удалось открыть форму", color = TextPrimary, fontWeight = FontWeight.Bold)
+                Text(message, color = TextSecondary, fontSize = 12.sp)
+                TextButton(onClick = {
+                    pageError = null
+                    webView?.reload()
+                }) { Text("Повторить") }
+            }
         }
-        Button(onClick = onCreate, modifier = Modifier.fillMaxWidth().height(54.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = GreenDark), shape = RoundedCornerShape(16.dp)) {
-            Icon(Icons.Default.Add, null)
-            Spacer(Modifier.width(8.dp))
-            Text("Создать объявление")
-        }
-        Text("Откроется защищённая форма 4lov.ru. Публикация проходит обычную модерацию сайта.", color = TextSecondary, fontSize = 12.sp)
+        AndroidView(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    webView = this
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadsImagesAutomatically = true
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    settings.javaScriptCanOpenWindowsAutomatically = false
+                    settings.setSupportMultipleWindows(false)
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                            pageLoading = newProgress < 100
+                        }
+
+                        override fun onShowFileChooser(
+                            webView: WebView?,
+                            callback: android.webkit.ValueCallback<Array<Uri>>?,
+                            params: FileChooserParams?
+                        ): Boolean {
+                            fileCallback?.onReceiveValue(null)
+                            fileCallback = callback
+                            return try {
+                                val intent = params?.createIntent()
+                                    ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                                        type = "image/*"
+                                        addCategory(Intent.CATEGORY_OPENABLE)
+                                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                    }
+                                filePicker.launch(intent)
+                                true
+                            } catch (_: ActivityNotFoundException) {
+                                fileCallback = null
+                                callback?.onReceiveValue(null)
+                                false
+                            }
+                        }
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            pageLoading = true
+                            pageError = null
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            pageLoading = false
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: android.webkit.WebResourceError?
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                pageLoading = false
+                                pageError = error?.description?.toString() ?: "Проверьте подключение к интернету."
+                            }
+                        }
+
+                        override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                            handler?.cancel()
+                            pageLoading = false
+                            pageError = "Не удалось безопасно установить соединение с 4lov.ru."
+                        }
+
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val uri = request?.url ?: return false
+                            if (uri.scheme == "https" && uri.host == "4lov.ru") return false
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                            }
+                            return true
+                        }
+                    }
+                    loadUrl("https://4lov.ru/create.php")
+                }
+            },
+            update = { webView = it }
+        )
     }
 }
 

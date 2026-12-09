@@ -59,6 +59,7 @@ private fun FourLovApp() {
     var search by remember { mutableStateOf("") }
     var country by remember { mutableStateOf("Все") }
     var selectedCategory by remember { mutableStateOf<Category?>(null) }
+    var selectedSubcategory by remember { mutableStateOf<String?>(null) }
     var selectedListing by remember { mutableStateOf<Listing?>(null) }
     var detailLoading by remember { mutableStateOf(false) }
     var detailError by remember { mutableStateOf<String?>(null) }
@@ -146,12 +147,12 @@ private fun FourLovApp() {
         } else when (tab) {
             Tab.HOME -> HomeFeed(
                 Modifier.padding(padding), listings, total, loading, error,
-                onOpen = { openListing(it) }, onCategory = { selectedCategory = it; tab = Tab.SEARCH; search = "" },
+                onOpen = { openListing(it) }, onCategory = { selectedCategory = it; selectedSubcategory = null; tab = Tab.SEARCH; search = "" },
                 onRefresh = { refresh() }
             )
             Tab.SEARCH -> SearchFeed(
                 Modifier.padding(padding), listings, search, { search = it }, country, { country = it },
-                selectedCategory, { selectedCategory = it }, loading, error, onOpen = { openListing(it) },
+                selectedCategory, { selectedCategory = it; selectedSubcategory = null }, selectedSubcategory, { selectedSubcategory = it }, loading, error, onOpen = { openListing(it) },
                 onRefresh = { refresh() }
             )
             Tab.PUBLISH -> PublishLanding(Modifier.padding(padding), onCreate = { openWeb("create.php") })
@@ -198,16 +199,22 @@ private fun HomeFeed(
 private fun SearchFeed(
     modifier: Modifier, listings: List<Listing>, query: String, onQuery: (String) -> Unit,
     country: String, onCountry: (String) -> Unit, category: Category?, onCategory: (Category?) -> Unit,
+    subcategory: String?, onSubcategory: (String?) -> Unit,
     loading: Boolean, error: String?, onOpen: (Listing) -> Unit, onRefresh: () -> Unit
 ) {
-    val filtered = remember(listings, query, country, category) {
+    val subcategories = remember(listings, category) {
+        listings.filter { item -> category == null || item.categorySlug.equals(category.slug, true) || item.categoryName.contains(category.title, true) }
+            .map { it.subcategoryName }.filter { it.isNotBlank() }.distinct().sorted()
+    }
+    val filtered = remember(listings, query, country, category, subcategory) {
         listings.filter { item ->
             val q = query.trim()
             val textMatch = q.isBlank() || listOf(item.title, item.description, item.city, item.categoryName, item.subcategoryName).any { it.contains(q, true) }
             val countryMatch = country == "Все" || item.country == country
             val categoryMatch = category == null || item.categorySlug.equals(category.slug, true) ||
                 item.categoryName.contains(category.title, true)
-            textMatch && countryMatch && categoryMatch
+            val subcategoryMatch = subcategory == null || item.subcategoryName.equals(subcategory, true)
+            textMatch && countryMatch && categoryMatch && subcategoryMatch
         }
     }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -230,6 +237,17 @@ private fun SearchFeed(
                 FilterChip(category == null, { onCategory(null) }, label = { Text("Все разделы") })
                 categories.forEach { c ->
                     FilterChip(category == c, { onCategory(if (category == c) null else c) }, label = { Text("${c.symbol}  ${c.title}") })
+                }
+            }
+        }
+        if (category != null && subcategories.isNotEmpty()) {
+            item { Text("Подраздел", color = TextPrimary, fontWeight = FontWeight.SemiBold) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FilterChip(subcategory == null, { onSubcategory(null) }, label = { Text("Все подразделы") })
+                    subcategories.forEach { value ->
+                        FilterChip(subcategory == value, { onSubcategory(if (subcategory == value) null else value) }, label = { Text(value) })
+                    }
                 }
             }
         }

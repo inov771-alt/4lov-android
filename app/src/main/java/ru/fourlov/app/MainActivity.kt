@@ -387,10 +387,21 @@ private fun contactLabel(method: String): String = when (method.lowercase()) {
 }
 
 private fun launchContact(context: android.content.Context, method: String, value: String) {
+    val raw = value.trim()
+    val webUrl = when (method.lowercase()) {
+        "telegram" -> when {
+            raw.startsWith("http://") || raw.startsWith("https://") -> raw
+            raw.startsWith("@") -> "https://t.me/${raw.removePrefix("@")}"
+            else -> "https://t.me/${raw.removePrefix("t.me/")}"
+        }
+        "vk" -> if (raw.startsWith("http")) raw else "https://${raw.removePrefix("@").let { if (it.startsWith("vk.com/") || it.startsWith("vk.ru/")) it else "vk.ru/$it" }}"
+        "max" -> if (raw.startsWith("http")) raw else "https://max.ru/$raw"
+        else -> if (raw.startsWith("http")) raw else "https://$raw"
+    }
     val intent = when (method.lowercase()) {
-        "phone" -> Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(value)))
-        "email" -> Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(value)))
-        else -> Intent(Intent.ACTION_VIEW, Uri.parse(if (value.startsWith("http")) value else "https://$value"))
+        "phone" -> Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(raw)))
+        "email" -> Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$raw"))
+        else -> Intent(Intent.ACTION_VIEW, Uri.parse(webUrl))
     }
     runCatching { context.startActivity(intent) }
 }

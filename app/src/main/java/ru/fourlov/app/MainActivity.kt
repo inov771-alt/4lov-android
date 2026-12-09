@@ -354,11 +354,7 @@ private fun PublishLanding(modifier: Modifier, onCreate: () -> Unit) {
         Text("Разместите объявление бесплатно. Выберите раздел, добавьте фотографии и оставьте удобный способ связи.", color = TextSecondary, fontSize = 14.sp, lineHeight = 21.sp)
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(SurfaceWhite).padding(18.dp)) {
             Text("Что можно разместить", color = TextPrimary, fontWeight = FontWeight.Bold)
-            Text("• Вещи и предметы
-• Просьбы о помощи
-• Предложения помощи
-• Объявления о животных
-• Совместные дела и встречи", color = TextSecondary, lineHeight = 23.sp)
+            Text("• Вещи и предметы\\n• Просьбы о помощи\\n• Предложения помощи\\n• Объявления о животных\\n• Совместные дела и встречи", color = TextSecondary, lineHeight = 23.sp)
         }
         Button(onClick = onCreate, modifier = Modifier.fillMaxWidth().height(54.dp),
             colors = ButtonDefaults.buttonColors(containerColor = GreenDark), shape = RoundedCornerShape(16.dp)) {
